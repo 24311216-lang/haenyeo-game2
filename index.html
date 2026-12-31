@@ -1,0 +1,449 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>濟州島海女捕魚</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      background: #0b2239;
+      color: #f8fafc;
+      font-family: system-ui, -apple-system, "PingFang TC", "Microsoft JhengHei", sans-serif;
+      padding: 12px;
+    }
+    h1 {
+      margin: 0 0 6px;
+      font-size: 1.5rem;
+      letter-spacing: 1px;
+    }
+    .hud {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 16px;
+      margin-bottom: 10px;
+      font-size: 1rem;
+      align-items: center;
+    }
+    .hud span {
+      color: #fcd34d;
+      font-weight: bold;
+    }
+    .oxygen-wrap {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .oxygen-bar {
+      width: 110px;
+      height: 14px;
+      background: #1e293b;
+      border-radius: 999px;
+      overflow: hidden;
+      border: 1px solid #475569;
+    }
+    .oxygen-fill {
+      height: 100%;
+      width: 100%;
+      background: #38bdf8;
+      transition: width 0.1s linear, background-color 0.2s;
+    }
+    canvas {
+      border: 3px solid #38bdf8;
+      border-radius: 12px;
+      max-width: 100%;
+      box-shadow: 0 12px 30px rgba(0, 0, 0, 0.45);
+      background: #0369a1;
+    }
+    .action-btn {
+      margin-top: 12px;
+      padding: 9px 22px;
+      font-size: 1rem;
+      background: #f97316;
+      color: #fff;
+      border: none;
+      border-radius: 8px;
+      cursor: pointer;
+      font-weight: bold;
+    }
+    .action-btn:hover { background: #ea580c; }
+    .controls {
+      margin-top: 12px;
+      display: grid;
+      grid-template-columns: repeat(3, 56px);
+      grid-template-rows: repeat(2, 48px);
+      gap: 8px;
+    }
+    .controls button {
+      background: #1e3a5f;
+      color: #f8fafc;
+      border: 1px solid #3b82f6;
+      border-radius: 8px;
+      font-size: 1.2rem;
+      cursor: pointer;
+      user-select: none;
+      touch-action: manipulation;
+    }
+    .controls button:active { background: #2563eb; }
+    .up { grid-column: 2; grid-row: 1; }
+    .left { grid-column: 1; grid-row: 2; }
+    .down { grid-column: 2; grid-row: 2; }
+    .right { grid-column: 3; grid-row: 2; }
+    .hint {
+      margin-top: 8px;
+      font-size: 0.85rem;
+      color: #cbd5e1;
+      text-align: center;
+    }
+  </style>
+</head>
+<body>
+  <h1>濟州島海女捕魚</h1>
+  <div class="hud">
+    <div>分數：<span id="score">0</span></div>
+    <div>最高分：<span id="highScore">0</span></div>
+    <div>剩餘時間：<span id="timeLeft">60</span>s</div>
+    <div class="oxygen-wrap">
+      氧氣：
+      <div class="oxygen-bar"><div class="oxygen-fill" id="oxygenFill"></div></div>
+    </div>
+  </div>
+
+  <canvas id="game" width="420" height="480"></canvas>
+
+  <button class="action-btn" id="startBtn">開始潛水</button>
+
+  <div class="controls" aria-label="方向鍵">
+    <button class="up" data-key="ArrowUp">▲</button>
+    <button class="left" data-key="ArrowLeft">◀</button>
+    <button class="down" data-key="ArrowDown">▼</button>
+    <button class="right" data-key="ArrowRight">▶</button>
+  </div>
+  <div class="hint">
+    使用方向鍵 / WASD 或下方按鈕移動｜潛入海底抓海產，氧氣不足時游回橘色浮球處換氣，避開水母！
+  </div>
+
+  <script>
+    const canvas = document.getElementById("game");
+    const ctx = canvas.getContext("2d");
+    const scoreEl = document.getElementById("score");
+    const highScoreEl = document.getElementById("highScore");
+    const timeEl = document.getElementById("timeLeft");
+    const oxygenFillEl = document.getElementById("oxygenFill");
+    const startBtn = document.getElementById("startBtn");
+
+    const SURFACE_Y = 78;
+    const GAME_DURATION = 60;
+
+    let highScore = Number(localStorage.getItem("haenyeoHighScore")) || 0;
+    highScoreEl.textContent = highScore;
+
+    const keys = { ArrowUp: false, ArrowDown: false, ArrowLeft: false, ArrowRight: false };
+
+    let player, items, jellyfish, bubbles, score, timeLeft, isRunning = false, lastTime = 0, rafId;
+
+    const LOOT_TYPES = [
+      { emoji: "🐚", name: "鮑魚", points: 30, size: 22 },
+      { emoji: "🦪", name: "貝類", points: 20, size: 22 },
+      { emoji: "🦔", name: "海膽", points: 25, size: 20 },
+      { emoji: "🐟", name: "小魚", points: 15, size: 22 }
+    ];
+
+    function resetGame() {
+      player = {
+        x: canvas.width / 2,
+        y: SURFACE_Y,
+        r: 18,
+        speed: 190,
+        oxygen: 100
+      };
+      score = 0;
+      timeLeft = GAME_DURATION;
+      items = [];
+      jellyfish = [];
+      bubbles = [];
+
+      for (let i = 0; i < 6; i++) spawnLoot();
+      for (let i = 0; i < 3; i++) spawnJelly();
+
+      updateHud();
+    }
+
+    function spawnLoot() {
+      const type = LOOT_TYPES[Math.floor(Math.random() * LOOT_TYPES.length)];
+      items.push({
+        x: 28 + Math.random() * (canvas.width - 56),
+        y: SURFACE_Y + 60 + Math.random() * (canvas.height - SURFACE_Y - 105),
+        emoji: type.emoji,
+        points: type.points,
+        size: type.size,
+        drift: Math.random() * Math.PI * 2
+      });
+    }
+
+    function spawnJelly() {
+      const fromLeft = Math.random() < 0.5;
+      jellyfish.push({
+        x: fromLeft ? -25 : canvas.width + 25,
+        y: SURFACE_Y + 70 + Math.random() * (canvas.height - SURFACE_Y - 120),
+        speed: (fromLeft ? 1 : -1) * (45 + Math.random() * 50),
+        bob: Math.random() * Math.PI * 2
+      });
+    }
+
+    function updateHud() {
+      scoreEl.textContent = score;
+      timeEl.textContent = Math.max(0, Math.ceil(timeLeft));
+      oxygenFillEl.style.width = `${Math.max(0, player.oxygen)}%`;
+      oxygenFillEl.style.backgroundColor = player.oxygen < 30 ? "#ef4444" : "#38bdf8";
+    }
+
+    function update(dt) {
+      timeLeft -= dt;
+      if (timeLeft <= 0) {
+        endGame("時間到！漁獲滿滿！");
+        return;
+      }
+
+      // 移動
+      let dx = 0, dy = 0;
+      if (keys.ArrowLeft) dx -= 1;
+      if (keys.ArrowRight) dx += 1;
+      if (keys.ArrowUp) dy -= 1;
+      if (keys.ArrowDown) dy += 1;
+
+      if (dx !== 0 && dy !== 0) {
+        dx *= 0.707;
+        dy *= 0.707;
+      }
+
+      player.x += dx * player.speed * dt;
+      player.y += dy * player.speed * dt;
+
+      player.x = Math.max(player.r, Math.min(canvas.width - player.r, player.x));
+      player.y = Math.max(SURFACE_Y - 10, Math.min(canvas.height - 28, player.y));
+
+      // 氧氣邏輯：在水面附近快速回氣，潛水時消耗
+      if (player.y <= SURFACE_Y + 12) {
+        player.oxygen = Math.min(100, player.oxygen + 55 * dt);
+      } else {
+        player.oxygen -= 11 * dt;
+        if (Math.random() < 0.15) {
+          bubbles.push({ x: player.x + (Math.random() - 0.5) * 14, y: player.y - 10, r: 2 + Math.random() * 3, vy: 35 + Math.random() * 25 });
+        }
+      }
+
+      if (player.oxygen <= 0) {
+        endGame("氧氣耗盡！記得浮回水面換氣");
+        return;
+      }
+
+      // 泡泡動畫
+      for (let i = bubbles.length - 1; i >= 0; i--) {
+        bubbles[i].y -= bubbles[i].vy * dt;
+        if (bubbles[i].y < SURFACE_Y) bubbles.splice(i, 1);
+      }
+
+      // 捕撈海產
+      for (let i = items.length - 1; i >= 0; i--) {
+        const item = items[i];
+        item.drift += dt * 2;
+        const dist = Math.hypot(player.x - item.x, player.y - item.y);
+        if (dist < player.r + 16) {
+          score += item.points;
+          if (score > highScore) {
+            highScore = score;
+            highScoreEl.textContent = highScore;
+            localStorage.setItem("haenyeoHighScore", highScore);
+          }
+          items.splice(i, 1);
+          spawnLoot();
+        }
+      }
+
+      // 水母移動與碰撞
+      for (let i = jellyfish.length - 1; i >= 0; i--) {
+        const j = jellyfish[i];
+        j.x += j.speed * dt;
+        j.bob += dt * 3;
+        const jy = j.y + Math.sin(j.bob) * 10;
+
+        if (Math.hypot(player.x - j.x, player.y - jy) < player.r + 12) {
+          player.oxygen -= 22;
+          score = Math.max(0, score - 10);
+          jellyfish.splice(i, 1);
+          spawnJelly();
+          continue;
+        }
+
+        if (j.x < -50 || j.x > canvas.width + 50) {
+          jellyfish.splice(i, 1);
+          spawnJelly();
+        }
+      }
+
+      updateHud();
+    }
+
+    function draw() {
+      // 天空
+      ctx.fillStyle = "#bae6fd";
+      ctx.fillRect(0, 0, canvas.width, SURFACE_Y);
+
+      // 濟州島小山剪影
+      ctx.fillStyle = "#334155";
+      ctx.beginPath();
+      ctx.moveTo(0, SURFACE_Y);
+      ctx.quadraticCurveTo(110, 22, 230, SURFACE_Y);
+      ctx.fill();
+
+      // 太陽
+      ctx.fillStyle = "#fde047";
+      ctx.beginPath();
+      ctx.arc(360, 34, 18, 0, Math.PI * 2);
+      ctx.fill();
+
+      // 大海漸層
+      const seaGrad = ctx.createLinearGradient(0, SURFACE_Y, 0, canvas.height);
+      seaGrad.addColorStop(0, "#0ea5e9");
+      seaGrad.addColorStop(0.55, "#0369a1");
+      seaGrad.addColorStop(1, "#0c4a6e");
+      ctx.fillStyle = seaGrad;
+      ctx.fillRect(0, SURFACE_Y, canvas.width, canvas.height - SURFACE_Y);
+
+      // 海底沙地與岩石
+      ctx.fillStyle = "#d97706";
+      ctx.fillRect(0, canvas.height - 20, canvas.width, 20);
+      ctx.fillStyle = "#92400e";
+      for (let x = 20; x < canvas.width; x += 90) {
+        ctx.beginPath();
+        ctx.arc(x, canvas.height - 16, 18, Math.PI, 0);
+        ctx.fill();
+      }
+
+      // 海面波紋與海女橘色浮球 (Tewak)
+      ctx.fillStyle = "rgba(255,255,255,0.6)";
+      ctx.fillRect(0, SURFACE_Y - 2, canvas.width, 4);
+      ctx.font = "22px serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText("🟠", 50, SURFACE_Y - 4);
+      ctx.fillText("🟠", 370, SURFACE_Y - 4);
+
+      // 泡泡
+      ctx.strokeStyle = "rgba(255,255,255,0.7)";
+      bubbles.forEach(b => {
+        ctx.beginPath();
+        ctx.arc(b.x, b.y, b.r, 0, Math.PI * 2);
+        ctx.stroke();
+      });
+
+      // 海產
+      items.forEach(item => {
+        ctx.font = `${item.size}px serif`;
+        ctx.fillText(item.emoji, item.x, item.y + Math.sin(item.drift) * 4);
+      });
+
+      // 水母
+      jellyfish.forEach(j => {
+        ctx.font = "26px serif";
+        ctx.fillText("🪼", j.x, j.y + Math.sin(j.bob) * 10);
+      });
+
+      // 海女角色（黑色潛水衣 + 潛水鏡 + 網袋）
+      ctx.save();
+      ctx.translate(player.x, player.y);
+      // 身體
+      ctx.fillStyle = "#111827";
+      ctx.beginPath();
+      ctx.arc(0, 0, 14, 0, Math.PI * 2);
+      ctx.fill();
+      // 潛水鏡
+      ctx.fillStyle = "#38bdf8";
+      ctx.fillRect(-9, -6, 18, 7);
+      ctx.strokeStyle = "#f97316";
+      ctx.lineWidth = 2;
+      ctx.strokeRect(-9, -6, 18, 7);
+      // 小浮標頭帶
+      ctx.fillStyle = "#f97316";
+      ctx.fillRect(-10, -14, 20, 4);
+      ctx.restore();
+    }
+
+    function loop(timestamp) {
+      if (!isRunning) return;
+      const dt = Math.min(0.05, (timestamp - lastTime) / 1000);
+      lastTime = timestamp;
+      update(dt);
+      draw();
+      if (isRunning) rafId = requestAnimationFrame(loop);
+    }
+
+    function startGame() {
+      if (rafId) cancelAnimationFrame(rafId);
+      resetGame();
+      isRunning = true;
+      lastTime = performance.now();
+      startBtn.textContent = "重新開始";
+      rafId = requestAnimationFrame(loop);
+    }
+
+    function endGame(message) {
+      isRunning = false;
+      draw();
+      ctx.fillStyle = "rgba(15, 23, 42, 0.72)";
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.fillStyle = "#ffffff";
+      ctx.font = "bold 24px system-ui";
+      ctx.textAlign = "center";
+      ctx.fillText(message, canvas.width / 2, canvas.height / 2 - 16);
+      ctx.fillStyle = "#fcd34d";
+      ctx.font = "bold 20px system-ui";
+      ctx.fillText(`總分：${score}`, canvas.width / 2, canvas.height / 2 + 22);
+    }
+
+    const keyMap = {
+      arrowup: "ArrowUp", w: "ArrowUp",
+      arrowdown: "ArrowDown", s: "ArrowDown",
+      arrowleft: "ArrowLeft", a: "ArrowLeft",
+      arrowright: "ArrowRight", d: "ArrowRight"
+    };
+
+    document.addEventListener("keydown", (e) => {
+      const mapped = keyMap[e.key.toLowerCase()];
+      if (mapped) {
+        e.preventDefault();
+        keys[mapped] = true;
+      }
+    });
+    document.addEventListener("keyup", (e) => {
+      const mapped = keyMap[e.key.toLowerCase()];
+      if (mapped) keys[mapped] = false;
+    });
+
+    document.querySelectorAll(".controls button").forEach(btn => {
+      const k = btn.dataset.key;
+      const press = (e) => { e.preventDefault(); keys[k] = true; };
+      const release = (e) => { e.preventDefault(); keys[k] = false; };
+      btn.addEventListener("mousedown", press);
+      btn.addEventListener("mouseup", release);
+      btn.addEventListener("mouseleave", release);
+      btn.addEventListener("touchstart", press, { passive: false });
+      btn.addEventListener("touchend", release, { passive: false });
+    });
+
+    startBtn.addEventListener("click", startGame);
+
+    // 初始預覽畫面
+    resetGame();
+    draw();
+  </script>
+</body>
+</html>
